@@ -1,0 +1,78 @@
+.park-management {
+  margin: 28px 0;
+}
+
+.park-management > .panel {
+  margin-bottom: 20px;
+}
+
+.park-management summary {
+  padding: 8px 0;
+  font-size: 20px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.park-management fieldset {
+  min-width: 0;
+  margin: 16px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.park-management legend {
+  margin-bottom: 16px;
+}
+
+.park-management label {
+  display: block;
+  margin-bottom: 16px;
+}
+
+.park-management input:not([type='checkbox']),
+.park-management select,
+.park-management textarea {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.park-management .check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.management-gallery {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(180px, 1fr)
+  );
+  gap: 16px;
+  margin-top: 24px;
+}
+
+.management-gallery article {
+  padding: 10px;
+  border: 1px solid #dce2d7;
+  border-radius: 6px;
+}
+
+.management-gallery img {
+  display: block;
+  width: 100%;
+  height: 150px;
+  margin-bottom: 10px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+.management-gallery button {
+  width: 100%;
+  padding: 10px;
+  cursor: pointer;
+}
+
+.management-gallery button:disabled {
+  cursor: default;
+}

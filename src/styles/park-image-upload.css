@@ -1,0 +1,27 @@
+.park-image-upload {
+  margin: 20px 0;
+  padding: 18px;
+  border: 1px solid #dce2d7;
+  border-radius: 6px;
+  background: #f8faf5;
+}
+
+.park-image-upload h4 {
+  margin-top: 0;
+}
+
+.park-image-upload-preview {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  height: 220px;
+  margin-bottom: 16px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+
+.park-image-upload input[type='file'] {
+  display: block;
+  max-width: 100%;
+  margin-top: 8px;
+}

@@ -14,6 +14,7 @@ export default function Booking() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [booking, setBooking] = useState(null);
+  const [unavailable, setUnavailable] = useState([]);
 
   const [form, setForm] = useState(() => ({
     accommodation_id: params.get('accommodation') || '',
@@ -85,6 +86,36 @@ export default function Booking() {
 
     return () => controller.abort();
   }, []);
+
+  useEffect(() => {
+  const { arrival_date, departure_date } = form;
+
+  if (!arrival_date || !departure_date || departure_date <= arrival_date) {
+    setUnavailable([]);
+    return;
+  }
+
+  const controller = new AbortController();
+
+  fetch(
+    `/api/bookings/unavailable?arrival=${arrival_date}&departure=${departure_date}`,
+    { signal: controller.signal }
+  )
+    .then((r) => r.json())
+    .then((ids) => {
+      if (!Array.isArray(ids)) return;
+      setUnavailable(ids);
+      // geselecteerde accommodatie ineens bezet? leegmaken
+      setForm((prev) =>
+        ids.includes(String(prev.accommodation_id))
+          ? { ...prev, accommodation_id: '' }
+          : prev
+      );
+    })
+    .catch(() => {});
+
+  return () => controller.abort();
+}, [form.arrival_date, form.departure_date]);
 
   async function submit(event) {
     event.preventDefault();
@@ -209,14 +240,16 @@ export default function Booking() {
                   Kies een accommodatie
                 </option>
 
-                {accommodations.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.park_name} — {item.name} — unit{' '}
-                    {item.unit_number} — max.{' '}
-                    {item.max_guests} personen — basisprijs{' '}
-                    {money(item.base_price_per_night)}/nacht
+                {accommodations.map((item) => {
+                const taken = unavailable.includes(String(item.id));
+                return (
+                  <option key={item.id} value={item.id} disabled={taken}>
+                    {item.park_name} — {item.name} — unit {item.unit_number} — max.{' '}
+                    {item.max_guests} personen — basisprijs {money(item.base_price_per_night)}/nacht
+                    {taken ? ' — BEZET' : ''}
                   </option>
-                ))}
+                );
+              })}
               </select>
             </label>
 

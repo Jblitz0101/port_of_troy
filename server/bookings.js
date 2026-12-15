@@ -85,6 +85,31 @@ export default function createBookingsRouter(pool) {
     }
   });
 
+  router.get('/unavailable', async (req, res, next) => {
+  try {
+    const { arrival, departure } = req.query;
+
+    if (!validDate(arrival) || !validDate(departure) || departure <= arrival) {
+      return res.json([]);
+    }
+
+    const result = await pool.query(
+      `
+      SELECT DISTINCT accommodation_id
+      FROM bookings
+      WHERE status IN ('pending', 'confirmed', 'checked_in')
+        AND daterange(arrival_date, departure_date, '[)')
+            && daterange($1::date, $2::date, '[)')
+      `,
+      [arrival, departure]
+    );
+
+    res.json(result.rows.map((r) => String(r.accommodation_id)));
+  } catch (error) {
+    next(error);
+  }
+});
+
   router.post('/', async (req, res, next) => {
     let client;
     let inTransaction = false;

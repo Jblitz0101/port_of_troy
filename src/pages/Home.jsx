@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import SearchBar from '../components/SearchBar';
 import ParkCard from '../components/ParkCard';
+import HeroSlider from '../components/heroslider';
 import { countries } from '../data/countries';
 import useParks from '../hooks/useParks';
 import useApi from '../hooks/useApi';
@@ -24,51 +25,44 @@ export default function Home() {
 
   return (
     <>
-      <section className="hero">
-        <div className="sun" aria-hidden="true" />
+      <HeroSlider parks={parks} />
 
-        <p className="eyebrow">EVEN HELEMAAL ERUIT</p>
-
-        <h1>
-          Jouw vakantie.
-          <br />
-          Een wereld aan rust.
-        </h1>
-
-        <p>
-          Van een knus huisje tot een ruime villa.
-          <br />
-          Vind jouw plek, midden in het groen.
-        </p>
-
-        <Link className="button light" to="/parken">
-          Ontdek onze parken →
-        </Link>
-      </section>
-
-      <SearchBar />
+      <div className="search-over">
+        <SearchBar />
+      </div>
 
       <div className="benefits">
-        <span>Rust en ruimte</span>
-        <span>Voor kleine en grote gezelschappen</span>
-        <span>Bijzondere plekken om te ontdekken</span>
+        <span>✓ Rust en ruimte</span>
+        <span>✓ Voor kleine en grote gezelschappen</span>
+        <span>✓ Bijzondere plekken om te ontdekken</span>
       </div>
 
       <section>
         <p className="eyebrow">VIND JOUW FAVORIETE PLEK</p>
 
-        <h2>Kies een land.</h2>
+        <h2>Kies een land of natuurgebied</h2>
 
         <div className="grid three">
-          {countryCodes.map((code) => (
-            <Link
-              className="tile"
-              key={code}
-              to={`/parken?country=${code}`}
-            >
-              {countries[code] || code} →
-            </Link>
-          ))}
+          {countryCodes.map((code) => {
+            const list = parks.filter((p) => p.country === code);
+            const cover = list.find((p) => p.image_url)?.image_url;
+
+            return (
+              <Link
+                className="country-tile"
+                key={code}
+                to={`/parken?country=${code}`}
+              >
+                {cover && <img src={cover} alt="" loading="lazy" />}
+                <div>
+                  <h3>{countries[code] || code}</h3>
+                  <span>
+                    {list.length} {list.length === 1 ? 'park' : 'parken'}
+                  </span>
+                </div>
+              </Link>
+            );
+          })}
         </div>
       </section>
 
@@ -84,9 +78,7 @@ export default function Home() {
         )}
 
         {!loading && !error && parks.length === 0 && (
-          <p>
-            Er zijn nog geen actieve parken met accommodaties.
-          </p>
+          <p>Er zijn nog geen actieve parken met accommodaties.</p>
         )}
 
         <div className="grid three">
@@ -111,11 +103,7 @@ export default function Home() {
 
         <div className="grid five">
           {types.map((type) => (
-            <Link
-              className="tile"
-              key={type}
-              to="/parken"
-            >
+            <Link className="tile" key={type} to="/parken">
               {type}
             </Link>
           ))}

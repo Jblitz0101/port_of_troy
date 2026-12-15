@@ -19,6 +19,19 @@ function validDate(value) {
   );
 }
 
+async function expireUnpaid(db) {
+  await db.query(`
+    UPDATE bookings b
+    SET status = 'expired'
+    WHERE b.status = 'pending'
+      AND b.created_at < now() - interval '30 minutes'
+      AND NOT EXISTS (
+        SELECT 1 FROM payments p
+        WHERE p.booking_id = b.id AND p.status = 'paid'
+      )
+  `);
+}
+
 export default function createBookingsRouter(pool) {
   const router = express.Router();
 
@@ -35,18 +48,17 @@ export default function createBookingsRouter(pool) {
           a.base_price_per_night,
           p.id AS park_id,
           p.name AS park_name,
-          t.name AS type_name
+          t.name AS type_name,
+          t.luxury_level_id,
+          l.name AS luxury_name,
+          l.sort_order AS luxury_order
         FROM accommodations a
-        JOIN parks p
-          ON p.id = a.park_id
-        JOIN accommodation_types t
-          ON t.id = a.accommodation_type_id
+        JOIN parks p ON p.id = a.park_id
+        JOIN accommodation_types t ON t.id = a.accommodation_type_id
+        JOIN luxury_levels l ON l.id = t.luxury_level_id
         WHERE a.is_active = TRUE
           AND p.is_active = TRUE
-        ORDER BY
-          p.name,
-          a.name,
-          a.unit_number
+        ORDER BY p.name, a.name, a.unit_number
       `);
 
       res.json(result.rows);
@@ -67,8 +79,7 @@ export default function createBookingsRouter(pool) {
           s.contact_phone,
           p.name AS park_name
         FROM park_services s
-        JOIN parks p
-          ON p.id = s.park_id
+        JOIN parks p ON p.id = s.park_id
         WHERE s.is_active = TRUE
           AND p.is_active = TRUE
         ORDER BY p.name, s.name
@@ -87,6 +98,8 @@ export default function createBookingsRouter(pool) {
       if (!validDate(arrival) || !validDate(departure) || departure <= arrival) {
         return res.json([]);
       }
+
+      await expireUnpaid(pool);
 
       const result = await pool.query(
         `
@@ -112,6 +125,8 @@ export default function createBookingsRouter(pool) {
       if (!/^[1-9]\d{0,18}$/.test(id)) {
         return res.json([]);
       }
+
+      await expireUnpaid(pool);
 
       const result = await pool.query(
         `
@@ -213,10 +228,41 @@ export default function createBookingsRouter(pool) {
         throw fail(400, 'De toelichting is te lang (maximaal 1000 tekens).');
       }
 
+      const paymentPlan = body.payment_plan === 'deposit' ? 'deposit' : 'full';
+
+      const requestedExtras = Array.isArray(body.extras) ? body.extras : [];
+
+      if (requestedExtras.length > 20) {
+        throw fail(400, 'Te veel extra’s gekozen.');
+      }
+
+      const extraQuantities = new Map();
+
+      for (const item of requestedExtras) {
+        const extraId = String(item?.extra_id ?? '');
+        const quantity = item?.quantity;
+
+        if (
+          !/^[1-9]\d{0,18}$/.test(extraId) ||
+          !Number.isInteger(quantity) ||
+          quantity < 1 ||
+          quantity > 20
+        ) {
+          throw fail(400, 'Ongeldige extra gekozen.');
+        }
+
+        extraQuantities.set(
+          extraId,
+          (extraQuantities.get(extraId) || 0) + quantity
+        );
+      }
+
       client = await pool.connect();
 
       await client.query('BEGIN');
       inTransaction = true;
+
+      await expireUnpaid(client);
 
       const dateCheck = await client.query(
         'SELECT $1::date >= CURRENT_DATE AS valid',
@@ -231,8 +277,7 @@ export default function createBookingsRouter(pool) {
         `
           SELECT a.*
           FROM accommodations a
-          JOIN parks p
-            ON p.id = a.park_id
+          JOIN parks p ON p.id = a.park_id
           WHERE a.id = $1
             AND a.is_active = TRUE
             AND p.is_active = TRUE
@@ -277,10 +322,7 @@ export default function createBookingsRouter(pool) {
       const priceResult = await client.query(
         `
           SELECT SUM(
-            COALESCE(
-              s.price_per_night,
-              a.base_price_per_night
-            )
+            COALESCE(s.price_per_night, a.base_price_per_night)
           )::numeric(12,2) AS accommodation_total
           FROM accommodations a
           CROSS JOIN generate_series(
@@ -296,6 +338,48 @@ export default function createBookingsRouter(pool) {
         `,
         [accommodationId, arrival, departure]
       );
+
+      let extrasCents = 0;
+      const extraRows = [];
+
+      if (extraQuantities.size > 0) {
+        const found = await client.query(
+          `
+            SELECT id, name, unit_price
+            FROM extras
+            WHERE park_id = $1
+              AND is_active = TRUE
+              AND id = ANY($2::bigint[])
+          `,
+          [accommodation.park_id, [...extraQuantities.keys()]]
+        );
+
+        if (found.rowCount !== extraQuantities.size) {
+          throw fail(400, 'Een gekozen extra is niet beschikbaar bij dit park.');
+        }
+
+        for (const row of found.rows) {
+          const quantity = extraQuantities.get(String(row.id));
+          extrasCents += Math.round(Number(row.unit_price) * 100) * quantity;
+          extraRows.push({
+            id: row.id,
+            name: row.name,
+            unit_price: row.unit_price,
+            quantity,
+          });
+        }
+      }
+
+      const accommodationCents = Math.round(
+        Number(priceResult.rows[0].accommodation_total) * 100
+      );
+
+      const extrasTotal = (extrasCents / 100).toFixed(2);
+
+      const depositAmount =
+        paymentPlan === 'deposit'
+          ? (Math.round((accommodationCents + extrasCents) * 0.3) / 100).toFixed(2)
+          : '0.00';
 
       const reference = `POT-${randomUUID()}`;
 
@@ -316,6 +400,7 @@ export default function createBookingsRouter(pool) {
             pets,
             accessibility_notes,
             needs_care_team,
+            customer_id,
             status,
             payment_plan,
             accommodation_total,
@@ -324,10 +409,11 @@ export default function createBookingsRouter(pool) {
           )
           VALUES (
             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
-            $13, $14, $15,
-            'pending', 'full', $12, 0, 0
+            $13, $14, $15, $16,
+            'pending', $17, $12, $18, $19
           )
           RETURNING
+            id,
             booking_reference,
             status,
             arrival_date::text,
@@ -335,6 +421,8 @@ export default function createBookingsRouter(pool) {
             accommodation_total,
             extras_total,
             total_amount,
+            deposit_amount,
+            payment_plan,
             currency
         `,
         [
@@ -354,13 +442,30 @@ export default function createBookingsRouter(pool) {
           accessibilityNotes || null,
           needsCareTeam,
           user?.id ?? null,
+          paymentPlan,
+          extrasTotal,
+          depositAmount,
         ]
       );
+
+      const { id: bookingId, ...publicBooking } = inserted.rows[0];
+
+      for (const extra of extraRows) {
+        await client.query(
+          `
+            INSERT INTO booking_extras (
+              booking_id, extra_id, name_snapshot, quantity, unit_price
+            )
+            VALUES ($1, $2, $3, $4, $5)
+          `,
+          [bookingId, extra.id, extra.name, extra.quantity, extra.unit_price]
+        );
+      }
 
       await client.query('COMMIT');
       inTransaction = false;
 
-      res.status(201).json(inserted.rows[0]);
+      res.status(201).json(publicBooking);
     } catch (error) {
       if (client && inTransaction) {
         await client.query('ROLLBACK').catch(() => {});

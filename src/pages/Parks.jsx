@@ -12,6 +12,7 @@ export default function Parks() {
 
   const country = params.get('country') || '';
   const type = params.get('type') || '';
+  const luxury = Number(params.get('luxury')) || 0;
   const arrival = params.get('arrival') || '';
   const departure = params.get('departure') || '';
   const sort = params.get('sort') || 'name';
@@ -48,12 +49,22 @@ export default function Parks() {
   const units = allUnits || [];
   const types = [...new Set(units.map((u) => u.type_name))];
 
+  const luxuryOptions = [
+    ...new Map(
+      units.map((u) => [
+        u.luxury_level_id,
+        { id: u.luxury_level_id, name: u.luxury_name, order: u.luxury_order },
+      ])
+    ).values(),
+  ].sort((a, b) => a.order - b.order);
+
   function matchingUnits(parkId) {
     return units.filter(
       (u) =>
         String(u.park_id) === String(parkId) &&
         Number(u.max_guests) >= guests &&
         (!type || u.type_name === type) &&
+        (!luxury || Number(u.luxury_level_id) === luxury) &&
         (!max || Number(u.base_price_per_night) <= max) &&
         !unavailable.includes(String(u.id))
     );
@@ -138,6 +149,22 @@ export default function Parks() {
               {types.map((t) => (
                 <option key={t} value={t}>
                   {t}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label>
+            Luxeniveau
+            <select
+              value={luxury || ''}
+              onChange={(event) => update('luxury', event.target.value)}
+            >
+              <option value="">Alle niveaus</option>
+
+              {luxuryOptions.map((level) => (
+                <option key={level.id} value={level.id}>
+                  {level.name}
                 </option>
               ))}
             </select>

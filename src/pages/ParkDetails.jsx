@@ -179,7 +179,7 @@ export default function ParkDetails() {
                       {unit.type_name} · Unit {unit.unit_number}
                     </p>
                     <p className="pd-unit-meta">
-                      👥 Tot {unit.max_guests} personen
+                      👥 Tot {unit.max_guests} personen · {unit.luxury_name}
                     </p>
                   </div>
 

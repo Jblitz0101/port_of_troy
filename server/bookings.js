@@ -1,5 +1,6 @@
 import express from 'express';
 import { randomUUID } from 'node:crypto';
+import { getUser } from './auth.js';
 
 function fail(status, message) {
   return Object.assign(new Error(message), { status });
@@ -137,6 +138,7 @@ export default function createBookingsRouter(pool) {
 
     try {
       const body = req.body ?? {};
+      const user = await getUser(pool, req);
 
       const accommodationId = String(body.accommodation_id ?? '');
 
@@ -351,6 +353,7 @@ export default function createBookingsRouter(pool) {
           pets,
           accessibilityNotes || null,
           needsCareTeam,
+          user?.id ?? null,
         ]
       );
 

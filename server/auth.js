@@ -11,6 +11,7 @@ const scryptAsync = promisify(scrypt);
 
 const SESSION_DAYS = 14;
 const COOKIE = 'pot_session';
+const CANCEL_FREE_DAYS = 14;
 
 function fail(status, message) {
   return Object.assign(new Error(message), { status });
@@ -231,17 +232,24 @@ export default function createAuthRouter(pool) {
       const result = await pool.query(
         `
         SELECT
-          b.booking_reference,
-          b.status,
-          b.arrival_date::text AS arrival_date,
-          b.departure_date::text AS departure_date,
-          b.total_amount,
-          b.adults,
-          b.children,
-          b.infants,
-          b.pets,
-          a.name AS accommodation_name,
-          p.name AS park_name
+            b.booking_reference,
+            b.status,
+            b.arrival_date::text AS arrival_date,
+            b.departure_date::text AS departure_date,
+            b.total_amount,
+            b.payment_plan,
+            b.deposit_amount,
+            COALESCE((
+                SELECT SUM(CASE WHEN pay.payment_kind = 'refund' THEN -pay.amount ELSE pay.amount END)
+                FROM payments pay
+                WHERE pay.booking_id = b.id AND pay.status = 'paid'
+            ), 0) AS paid_amount,
+            b.adults,
+            b.children,
+            b.infants,
+            b.pets,
+            a.name AS accommodation_name,
+            p.name AS park_name
         FROM bookings b
         JOIN accommodations a ON a.id = b.accommodation_id
         JOIN parks p ON p.id = a.park_id
@@ -252,6 +260,168 @@ export default function createAuthRouter(pool) {
       );
 
       res.json(result.rows);
+    })
+  );
+
+  router.patch(
+    '/profile',
+    wrap(async (req, res) => {
+      const user = await getUser(pool, req);
+      if (!user) throw fail(401, 'Log in om je gegevens te wijzigen.');
+
+      const name = String(req.body?.full_name ?? '').trim();
+      const email = String(req.body?.email ?? '').trim().toLowerCase();
+      const password = String(req.body?.current_password ?? '');
+      const key = `pw|${user.id}`;
+
+      if (!name || name.length > 150) throw fail(400, 'Vul een geldige naam in.');
+
+      if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw fail(400, 'Vul een geldig e-mailadres in.');
+      }
+
+      if (tooManyAttempts(key)) {
+        throw fail(429, 'Te veel pogingen. Probeer het over 15 minuten opnieuw.');
+      }
+
+      const row = (
+        await pool.query('SELECT password_hash FROM customer_accounts WHERE id = $1', [user.id])
+      ).rows[0];
+
+      if (!(await verifyPassword(password, row.password_hash))) {
+        noteAttempt(key);
+        throw fail(401, 'Je huidige wachtwoord klopt niet.');
+      }
+
+      const clash = await pool.query(
+        'SELECT 1 FROM customer_accounts WHERE LOWER(email) = $1 AND id <> $2',
+        [email, user.id]
+      );
+
+      if (clash.rowCount) throw fail(409, 'Dit e-mailadres is al in gebruik.');
+
+      const updated = await pool.query(
+        `UPDATE customer_accounts SET full_name = $1, email = $2
+         WHERE id = $3 RETURNING id, email, full_name`,
+        [name, email, user.id]
+      );
+
+      res.json(updated.rows[0]);
+    })
+  );
+
+  router.post(
+    '/password',
+    wrap(async (req, res) => {
+      const user = await getUser(pool, req);
+      if (!user) throw fail(401, 'Log in om je wachtwoord te wijzigen.');
+
+      const current = String(req.body?.current_password ?? '');
+      const next = String(req.body?.new_password ?? '');
+      const key = `pw|${user.id}`;
+
+      if (next.length < 10 || next.length > 200) {
+        throw fail(400, 'Kies een nieuw wachtwoord van minimaal 10 tekens.');
+      }
+
+      if (tooManyAttempts(key)) {
+        throw fail(429, 'Te veel pogingen. Probeer het over 15 minuten opnieuw.');
+      }
+
+      const row = (
+        await pool.query('SELECT password_hash FROM customer_accounts WHERE id = $1', [user.id])
+      ).rows[0];
+
+      if (!(await verifyPassword(current, row.password_hash))) {
+        noteAttempt(key);
+        throw fail(401, 'Je huidige wachtwoord klopt niet.');
+      }
+
+      await pool.query('UPDATE customer_accounts SET password_hash = $1 WHERE id = $2', [
+        await hashPassword(next),
+        user.id,
+      ]);
+
+      await pool.query(
+        'DELETE FROM customer_sessions WHERE customer_id = $1 AND token_hash <> $2',
+        [user.id, sha256(readCookie(req, COOKIE))]
+      );
+
+      res.json({ ok: true });
+    })
+  );
+
+  router.post(
+    '/bookings/:reference/cancel',
+    wrap(async (req, res) => {
+      const user = await getUser(pool, req);
+      if (!user) throw fail(401, 'Log in om te annuleren.');
+
+      const reference = String(req.params.reference);
+
+      if (!/^POT-[0-9a-f-]{36}$/i.test(reference)) {
+        throw fail(400, 'Ongeldig boekingsnummer.');
+      }
+
+      const client = await pool.connect();
+      let inTransaction = false;
+
+      try {
+        await client.query('BEGIN');
+        inTransaction = true;
+
+        const found = await client.query(
+          `SELECT id, status, (arrival_date - CURRENT_DATE) AS days_left
+           FROM bookings
+           WHERE booking_reference = $1 AND customer_id = $2
+           FOR UPDATE`,
+          [reference, user.id]
+        );
+
+        const booking = found.rows[0];
+
+        if (!booking) throw fail(404, 'Boeking niet gevonden.');
+
+        if (!['pending', 'confirmed'].includes(booking.status)) {
+          throw fail(409, 'Deze boeking kan niet meer worden geannuleerd.');
+        }
+
+        if (booking.days_left < 0) {
+          throw fail(409, 'Het verblijf is al begonnen.');
+        }
+
+        const net = await client.query(
+          `SELECT COALESCE(SUM(CASE WHEN payment_kind = 'refund' THEN -amount ELSE amount END), 0) AS net
+           FROM payments WHERE booking_id = $1 AND status = 'paid'`,
+          [booking.id]
+        );
+
+        const netCents = Math.round(Number(net.rows[0].net) * 100);
+        const refundCents = booking.days_left >= CANCEL_FREE_DAYS ? Math.max(netCents, 0) : 0;
+
+        if (refundCents > 0) {
+          await client.query(
+            `INSERT INTO payments (
+               booking_id, provider, provider_reference,
+               payment_kind, amount, status, paid_at
+             )
+             VALUES ($1, 'simulated', $2, 'refund', $3, 'paid', now())`,
+            [booking.id, `SIM-REFUND-${randomBytes(8).toString('hex')}`, (refundCents / 100).toFixed(2)]
+          );
+        }
+
+        await client.query(`UPDATE bookings SET status = 'cancelled' WHERE id = $1`, [booking.id]);
+
+        await client.query('COMMIT');
+        inTransaction = false;
+
+        res.json({ status: 'cancelled', refund: (refundCents / 100).toFixed(2) });
+      } catch (error) {
+        if (inTransaction) await client.query('ROLLBACK').catch(() => {});
+        throw error;
+      } finally {
+        client.release();
+      }
     })
   );
 

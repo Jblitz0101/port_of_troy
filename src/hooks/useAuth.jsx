@@ -41,19 +41,16 @@ export function AuthProvider({ children }) {
   }, [refresh]);
 
   const login = async (email, password) => {
-    const data = await call('/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    });
-    setUser(data);
+    setUser(await call('/login', { method: 'POST', body: JSON.stringify({ email, password }) }));
   };
 
   const register = async (full_name, email, password) => {
-    const data = await call('/register', {
-      method: 'POST',
-      body: JSON.stringify({ full_name, email, password }),
-    });
-    setUser(data);
+    setUser(
+      await call('/register', {
+        method: 'POST',
+        body: JSON.stringify({ full_name, email, password }),
+      })
+    );
   };
 
   const logout = async () => {
@@ -61,11 +58,39 @@ export function AuthProvider({ children }) {
     setUser(null);
   };
 
+  const updateProfile = async (full_name, email, current_password) => {
+    setUser(
+      await call('/profile', {
+        method: 'PATCH',
+        body: JSON.stringify({ full_name, email, current_password }),
+      })
+    );
+  };
+
+  const changePassword = (current_password, new_password) =>
+    call('/password', {
+      method: 'POST',
+      body: JSON.stringify({ current_password, new_password }),
+    });
+
+  const cancelBooking = (reference) =>
+    call(`/bookings/${encodeURIComponent(reference)}/cancel`, { method: 'POST', body: '{}' });
+
   const myBookings = () => call('/bookings');
 
   return (
     <AuthContext.Provider
-      value={{ user, ready, login, register, logout, myBookings }}
+      value={{
+        user,
+        ready,
+        login,
+        register,
+        logout,
+        updateProfile,
+        changePassword,
+        cancelBooking,
+        myBookings,
+      }}
     >
       {children}
     </AuthContext.Provider>

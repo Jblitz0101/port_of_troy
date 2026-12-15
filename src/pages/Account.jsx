@@ -9,14 +9,37 @@ const STATUS = {
   checked_in: 'Ingecheckt',
   completed: 'Afgerond',
   cancelled: 'Geannuleerd',
+  expired: 'Verlopen',
 };
 
+const FREE_CANCEL_DAYS = 14;
+
+function daysUntil(dateText) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.round((new Date(`${dateText}T00:00:00`) - today) / 86400000);
+}
+
 export default function Account() {
-  const { user, ready, login, register, logout, myBookings } = useAuth();
+  const {
+    user,
+    ready,
+    login,
+    register,
+    logout,
+    updateProfile,
+    changePassword,
+    cancelBooking,
+    myBookings,
+  } = useAuth();
 
   const [loginForm, setLoginForm] = useState({ email: '', password: '' });
   const [regForm, setRegForm] = useState({ full_name: '', email: '', password: '' });
+  const [profile, setProfile] = useState({ full_name: '', email: '', current_password: '' });
+  const [pw, setPw] = useState({ current_password: '', new_password: '' });
+
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
 
   const [bookings, setBookings] = useState([]);
@@ -28,6 +51,7 @@ export default function Account() {
       return;
     }
 
+    setProfile({ full_name: user.full_name, email: user.email, current_password: '' });
     setLoadingBookings(true);
 
     myBookings()
@@ -36,18 +60,56 @@ export default function Account() {
       .finally(() => setLoadingBookings(false));
   }, [user]);
 
-  async function run(action) {
+  async function run(action, successMessage = '') {
     if (busy) return;
     setBusy(true);
     setError('');
+    setNotice('');
 
     try {
-      await action();
+      const message = await action();
+      setNotice(message || successMessage);
     } catch (e) {
       setError(e.message);
     } finally {
       setBusy(false);
     }
+  }
+
+  async function payBooking(reference) {
+    const response = await fetch('/api/bookings/pay', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reference }),
+    });
+
+    const result = await response.json();
+
+    if (!response.ok) throw new Error(result.message || 'Betalen mislukt.');
+
+    setBookings(await myBookings());
+
+    return `Gesimuleerde betaling van ${money(result.amount)} ontvangen.`;
+  }
+
+  async function cancel(booking) {
+    const free = daysUntil(booking.arrival_date) >= FREE_CANCEL_DAYS;
+
+    const question = free
+      ? 'Deze boeking annuleren? Wat je al betaalde krijg je terug (gesimuleerd).'
+      : `Deze boeking annuleren? Je verblijf begint binnen ${FREE_CANCEL_DAYS} dagen, dus je krijgt niets terug.`;
+
+    if (!window.confirm(question)) return;
+
+    await run(async () => {
+      const result = await cancelBooking(booking.booking_reference);
+      setBookings(await myBookings());
+
+      return Number(result.refund) > 0
+        ? `Boeking geannuleerd. ${money(result.refund)} wordt terugbetaald.`
+        : 'Boeking geannuleerd.';
+    });
   }
 
   if (!ready) return <p role="status">Laden…</p>;
@@ -66,6 +128,7 @@ export default function Account() {
         </section>
 
         {error && <p className="notice" role="alert">{error}</p>}
+        {notice && <p className="notice" role="status">{notice}</p>}
 
         <section className="panel">
           <h2>Mijn reserveringen</h2>
@@ -79,22 +142,142 @@ export default function Account() {
             </>
           )}
 
-          {bookings.map((b) => (
-            <article className="panel" key={b.booking_reference}>
-              <p className="muted">{b.booking_reference}</p>
-              <h3>{b.park_name} · {b.accommodation_name}</h3>
-              <p>{b.arrival_date} → {b.departure_date}</p>
-              <p>
-                {b.adults} volw. · {b.children} kind. · {b.infants} baby’s
-                {b.pets > 0 && ` · ${b.pets} huisdier(en)`}
-              </p>
-              <p>
-                <strong>{STATUS[b.status] || b.status}</strong> ·{' '}
-                {money(b.total_amount)}
-              </p>
-            </article>
-          ))}
+          {bookings.map((b) => {
+            const open = ['pending', 'confirmed'].includes(b.status);
+            const owed = Number(b.total_amount) - Number(b.paid_amount);
+            const started = daysUntil(b.arrival_date) < 0;
+
+            return (
+              <article className="panel" key={b.booking_reference}>
+                <p className="muted">{b.booking_reference}</p>
+                <h3>{b.park_name} · {b.accommodation_name}</h3>
+                <p>{b.arrival_date} → {b.departure_date}</p>
+                <p>
+                  {b.adults} volw. · {b.children} kind. · {b.infants} baby’s
+                  {b.pets > 0 && ` · ${b.pets} huisdier(en)`}
+                </p>
+                <p>
+                  <strong>{STATUS[b.status] || b.status}</strong> · Totaal{' '}
+                  {money(b.total_amount)} · Betaald {money(b.paid_amount)}
+                </p>
+
+                {open && owed > 0 && (
+                  <button className="button" disabled={busy} onClick={() => run(() => payBooking(b.booking_reference))}>
+                    {Number(b.paid_amount) === 0 && b.payment_plan === 'deposit'
+                      ? `Betaal aanbetaling (${money(b.deposit_amount)})`
+                      : Number(b.paid_amount) === 0
+                      ? `Betaal nu (${money(b.total_amount)})`
+                      : `Betaal restbedrag (${money(owed)})`}
+                  </button>
+                )}
+
+                {open && !started && (
+                  <button
+                    className="button"
+                    style={{ marginLeft: 8 }}
+                    disabled={busy}
+                    onClick={() => cancel(b)}
+                  >
+                    Annuleren
+                  </button>
+                )}
+              </article>
+            );
+          })}
+
+          <p className="muted">
+            Gratis annuleren kan tot {FREE_CANCEL_DAYS} dagen voor aankomst. Daarna
+            geen terugbetaling.
+          </p>
         </section>
+
+        <div className="grid two">
+          <form
+            className="panel"
+            onSubmit={(e) => {
+              e.preventDefault();
+              run(async () => {
+                await updateProfile(profile.full_name, profile.email, profile.current_password);
+                setProfile((p) => ({ ...p, current_password: '' }));
+                return 'Je gegevens zijn bijgewerkt.';
+              });
+            }}
+          >
+            <h2>Gegevens wijzigen</h2>
+
+            <label>
+              Naam
+              <input
+                required
+                maxLength={150}
+                value={profile.full_name}
+                onChange={(e) => setProfile({ ...profile, full_name: e.target.value })}
+              />
+            </label>
+
+            <label>
+              E-mail
+              <input
+                required
+                type="email"
+                value={profile.email}
+                onChange={(e) => setProfile({ ...profile, email: e.target.value })}
+              />
+            </label>
+
+            <label>
+              Huidig wachtwoord
+              <input
+                required
+                type="password"
+                autoComplete="current-password"
+                value={profile.current_password}
+                onChange={(e) => setProfile({ ...profile, current_password: e.target.value })}
+              />
+            </label>
+
+            <button className="button" disabled={busy}>Opslaan</button>
+          </form>
+
+          <form
+            className="panel"
+            onSubmit={(e) => {
+              e.preventDefault();
+              run(async () => {
+                await changePassword(pw.current_password, pw.new_password);
+                setPw({ current_password: '', new_password: '' });
+                return 'Je wachtwoord is gewijzigd. Andere apparaten zijn uitgelogd.';
+              });
+            }}
+          >
+            <h2>Wachtwoord wijzigen</h2>
+
+            <label>
+              Huidig wachtwoord
+              <input
+                required
+                type="password"
+                autoComplete="current-password"
+                value={pw.current_password}
+                onChange={(e) => setPw({ ...pw, current_password: e.target.value })}
+              />
+            </label>
+
+            <label>
+              Nieuw wachtwoord (minimaal 10 tekens)
+              <input
+                required
+                type="password"
+                minLength={10}
+                autoComplete="new-password"
+                value={pw.new_password}
+                onChange={(e) => setPw({ ...pw, new_password: e.target.value })}
+              />
+            </label>
+
+            <button className="button" disabled={busy}>Wachtwoord wijzigen</button>
+          </form>
+        </div>
       </>
     );
   }

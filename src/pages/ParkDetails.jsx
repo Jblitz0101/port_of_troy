@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 
 import { countries } from '../data/countries';
@@ -25,15 +26,44 @@ export default function ParkDetails() {
     error: unitsError,
   } = useApi('/api/bookings/accommodations');
 
+  const arrival = params.get('arrival') || '';
+  const departure = params.get('departure') || '';
+  const typeFilter = params.get('type') || '';
+  const guests = Math.max(1, Math.min(12, Number(params.get('guests')) || 2));
+  const nights = nightsBetween(arrival, departure);
+
+  const [unavailable, setUnavailable] = useState([]);
+
+  useEffect(() => {
+    if (!arrival || !departure || departure <= arrival) {
+      setUnavailable([]);
+      return;
+    }
+
+    const controller = new AbortController();
+
+    fetch(
+      `/api/bookings/unavailable?arrival=${arrival}&departure=${departure}`,
+      { signal: controller.signal }
+    )
+      .then((r) => r.json())
+      .then((ids) => Array.isArray(ids) && setUnavailable(ids))
+      .catch(() => {});
+
+    return () => controller.abort();
+  }, [arrival, departure]);
+
   const park = parks.find((item) => String(item.id) === String(id));
-  const units = (allUnits || []).filter(
+
+  const parkUnits = (allUnits || []).filter(
     (item) => String(item.park_id) === String(id)
   );
 
-  const arrival = params.get('arrival') || '';
-  const departure = params.get('departure') || '';
-  const guests = Math.max(1, Math.min(12, Number(params.get('guests')) || 2));
-  const nights = nightsBetween(arrival, departure);
+  const units = parkUnits.filter(
+    (item) => !typeFilter || item.type_name === typeFilter
+  );
+
+  const allTypes = [...new Set(parkUnits.map((u) => u.type_name))];
 
   function setParam(key, value) {
     const next = new URLSearchParams(params);
@@ -66,8 +96,6 @@ export default function ParkDetails() {
     );
   }
 
-  const typeChips = [...new Set(units.map((u) => u.type_name))].slice(0, 3);
-
   return (
     <div className="pd">
       <p className="pd-crumbs">
@@ -88,7 +116,7 @@ export default function ParkDetails() {
         <li>
           📍 {park.region} · {countries[park.country] || park.country}
         </li>
-        {typeChips.map((type) => (
+        {allTypes.slice(0, 3).map((type) => (
           <li key={type}>{type}</li>
         ))}
         <li>Tot {park.capacity} personen</li>
@@ -104,43 +132,78 @@ export default function ParkDetails() {
           <section>
             <h2>Kies je accommodatie</h2>
 
+            {allTypes.length > 1 && (
+              <label style={{ maxWidth: 260 }}>
+                Type accommodatie
+                <select
+                  value={typeFilter}
+                  onChange={(e) => setParam('type', e.target.value)}
+                >
+                  <option value="">Alle types</option>
+                  {allTypes.map((t) => (
+                    <option key={t} value={t}>{t}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+
             {unitsLoading && <p role="status">Accommodaties laden…</p>}
+
             {unitsError && (
               <p className="notice" role="alert">{unitsError}</p>
             )}
+
             {!unitsLoading && !unitsError && units.length === 0 && (
-              <p>Geen actieve accommodaties gevonden.</p>
+              <p>Geen accommodaties gevonden voor deze selectie.</p>
             )}
 
-            {units.map((unit) => (
-              <article className="pd-unit" key={unit.id}>
-                <img
-                  src={unit.image_url || park.image_url}
-                  alt=""
-                  loading="lazy"
-                />
+            {units.map((unit) => {
+              const taken = unavailable.includes(String(unit.id));
+              const tooSmall = Number(unit.max_guests) < guests;
 
-                <div className="pd-unit-info">
-                  <h3>{unit.name}</h3>
-                  <p className="muted">
-                    {unit.type_name} · Unit {unit.unit_number}
-                  </p>
-                  <p className="pd-unit-meta">
-                    👥 Tot {unit.max_guests} personen
-                  </p>
-                </div>
+              return (
+                <article
+                  className="pd-unit"
+                  key={unit.id}
+                  style={taken || tooSmall ? { opacity: 0.65 } : undefined}
+                >
+                  <img
+                    src={unit.image_url || park.image_url}
+                    alt=""
+                    loading="lazy"
+                  />
 
-                <div className="pd-unit-buy">
-                  <p>
-                    Vanaf{' '}
-                    <strong>{money(unit.base_price_per_night)}</strong> / nacht
-                  </p>
-                  <Link className="button" to={booking(unit.id)}>
-                    Kies accommodatie
-                  </Link>
-                </div>
-              </article>
-            ))}
+                  <div className="pd-unit-info">
+                    <h3>{unit.name}</h3>
+                    <p className="muted">
+                      {unit.type_name} · Unit {unit.unit_number}
+                    </p>
+                    <p className="pd-unit-meta">
+                      👥 Tot {unit.max_guests} personen
+                    </p>
+                  </div>
+
+                  <div className="pd-unit-buy">
+                    <p>
+                      Vanaf{' '}
+                      <strong>{money(unit.base_price_per_night)}</strong> / nacht
+                    </p>
+
+                    {taken ? (
+                      <span className="pd-taken">Bezet voor deze data</span>
+                    ) : tooSmall ? (
+                      <span className="pd-taken">
+                        Te klein voor {guests} gasten
+                      </span>
+                    ) : (
+                      <Link className="button" to={booking(unit.id)}>
+                        Kies accommodatie
+                      </Link>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
           </section>
 
           <section>
@@ -192,7 +255,7 @@ export default function ParkDetails() {
           <p className="pd-summary">
             {nights > 0
               ? `${nights} ${nights === 1 ? 'nacht' : 'nachten'} geselecteerd`
-              : 'Kies een accommodatie om je verblijf samen te stellen'}
+              : 'Kies datums om de beschikbaarheid te zien'}
           </p>
           <p className="muted">
             Beschikbaarheid en tarieven worden direct gecontroleerd.

@@ -9,7 +9,6 @@ export default function createAdminRouter(pool) {
 
   // Protect every admin endpoint.
   router.use((req, res, next) => {
-    router.use(createManagementRouter(pool));
     const expected = process.env.ADMIN_TOKEN;
 
     if (!expected || expected.length < 4) {
@@ -67,6 +66,7 @@ export default function createAdminRouter(pool) {
 
   router.get(
     '/stats',
+    router.use(createManagementRouter(pool)),
     asyncRoute(async (req, res) => {
       const month = String(req.query.month || '');
 

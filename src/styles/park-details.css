@@ -69,3 +69,5 @@
   .pd-unit img { width: 80px; }
   .pd-unit-buy { grid-column: 1 / -1; text-align: left; }
 }
+
+.pd-taken { font-size: 12px; color: #8a4b2a; font-weight: 700; }

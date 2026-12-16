@@ -11,6 +11,7 @@ import Booking from './pages/Booking';
 import Account from './pages/Account';
 import Services from './pages/Services';
 import AdminDashboard from './pages/AdminDashboard';
+import ServiceBooking from './pages/servicebooking';
 
 export default function App() {
   const location = useLocation();
@@ -35,6 +36,7 @@ const isWide = isHome || /^\/parken\/[^/]+$/.test(location.pathname);
           <Route path="/reserveren" element={<Booking key={location.search} />} />
           <Route path="/account" element={<Account />} />
           <Route path="/services" element={<Services key={location.search} />} />
+          <Route path="/services/reserveren/:id" element={<ServiceBooking />} />
           <Route path="/admin" element={<AdminDashboard />} />
           <Route
             path="*"

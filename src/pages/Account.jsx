@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import useAuth from '../hooks/useAuth';
 import { money } from '../utils/format';
+import MyServiceBookings from '../components/MyServiceBookings';
 
 const STATUS = {
   pending: 'In afwachting',
@@ -277,6 +278,8 @@ export default function Account() {
             geen terugbetaling.
           </p>
         </section>
+
+                <MyServiceBookings />
 
         <div className="grid two">
           <form

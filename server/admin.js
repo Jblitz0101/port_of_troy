@@ -393,6 +393,56 @@ export default function createAdminRouter(pool) {
     })
   );
 
+    router.get(
+    '/service-bookings',
+    asyncRoute(async (req, res) => {
+      const result = await pool.query(`
+        SELECT
+          sb.id,
+          sb.service_reference,
+          sb.status,
+          sb.contact_name,
+          sb.contact_email,
+          sb.contact_phone,
+          TO_CHAR(sb.requested_date, 'YYYY-MM-DD') AS requested_date,
+          TO_CHAR(sb.requested_time, 'HH24:MI') AS requested_time,
+          sb.party_size,
+          sb.notes,
+          s.name AS service_name,
+          s.category,
+          p.name AS park_name
+        FROM service_bookings sb
+        JOIN park_services s ON s.id = sb.service_id
+        JOIN parks p ON p.id = s.park_id
+        ORDER BY sb.requested_date DESC, sb.requested_time DESC
+        LIMIT 200
+      `);
+
+      res.json(result.rows);
+    })
+  );
+
+  router.put(
+    '/service-bookings/:id',
+    asyncRoute(async (req, res) => {
+      const id = validateId(req.params.id);
+      const status = String(req.body?.status ?? '');
+
+      if (!['pending', 'confirmed', 'rejected', 'cancelled'].includes(status)) {
+        throw badRequest('Ongeldige status.');
+      }
+
+      const result = await pool.query(
+        'UPDATE service_bookings SET status = $1 WHERE id = $2 RETURNING id, status',
+        [status, id]
+      );
+
+      if (!result.rowCount) throw badRequest('Reservering niet gevonden.', 404);
+
+      res.json(result.rows[0]);
+    })
+  );
+
   router.use((error, req, res, next) => {
     console.error('Admin API:', error.message);
 

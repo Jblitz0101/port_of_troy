@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import useAuth from '../hooks/useAuth';
 import { money } from '../utils/format';
-import MyServiceBookings from '../components/MyServiceBookings';
+import MyServiceBookings from '../components/myservicebookings';
 
 const STATUS = {
   pending: 'In afwachting',

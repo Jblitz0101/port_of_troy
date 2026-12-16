@@ -194,7 +194,7 @@ export default function createAdminRouter(pool) {
   // BOOKINGS — SEARCH AND PAGINATION
   // -------------------------------------------------------
 
-  router.get(
+    router.get(
     '/bookings',
     asyncRoute(async (req, res) => {
       const search = String(req.query.q || '').trim().slice(0, 100);
@@ -216,6 +216,15 @@ export default function createAdminRouter(pool) {
           TO_CHAR(b.departure_date, 'YYYY-MM-DD') AS departure_date,
           b.status,
           b.total_amount,
+          b.needs_care_team,
+          b.accessibility_notes,
+          b.license_plate,
+          b.online_checkin_at,
+          COALESCE((
+            SELECT SUM(CASE WHEN pay.payment_kind = 'refund' THEN -pay.amount ELSE pay.amount END)
+            FROM payments pay
+            WHERE pay.booking_id = b.id AND pay.status = 'paid'
+          ), 0) AS paid_amount,
           p.name AS park_name,
           a.unit_number
         FROM bookings b

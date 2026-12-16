@@ -76,6 +76,12 @@ export function AuthProvider({ children }) {
   const cancelBooking = (reference) =>
     call(`/bookings/${encodeURIComponent(reference)}/cancel`, { method: 'POST', body: '{}' });
 
+  const checkIn = (reference, license_plate, arrival_time) =>
+    call(`/bookings/${encodeURIComponent(reference)}/checkin`, {
+      method: 'POST',
+      body: JSON.stringify({ license_plate, arrival_time }),
+    });
+
   const myBookings = () => call('/bookings');
 
   return (
@@ -89,6 +95,7 @@ export function AuthProvider({ children }) {
         updateProfile,
         changePassword,
         cancelBooking,
+        checkIn,
         myBookings,
       }}
     >

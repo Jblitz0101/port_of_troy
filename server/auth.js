@@ -12,6 +12,7 @@ const scryptAsync = promisify(scrypt);
 const SESSION_DAYS = 14;
 const COOKIE = 'pot_session';
 const CANCEL_FREE_DAYS = 14;
+const CHECKIN_OPEN_DAYS = 7;
 
 function fail(status, message) {
   return Object.assign(new Error(message), { status });
@@ -236,6 +237,7 @@ export default function createAuthRouter(pool) {
             b.status,
             b.arrival_date::text AS arrival_date,
             b.departure_date::text AS departure_date,
+            (b.arrival_date - CURRENT_DATE) AS days_left,
             b.total_amount,
             b.payment_plan,
             b.deposit_amount,
@@ -244,6 +246,9 @@ export default function createAuthRouter(pool) {
                 FROM payments pay
                 WHERE pay.booking_id = b.id AND pay.status = 'paid'
             ), 0) AS paid_amount,
+            b.license_plate,
+            TO_CHAR(b.expected_arrival_time, 'HH24:MI') AS expected_arrival_time,
+            b.online_checkin_at,
             b.adults,
             b.children,
             b.infants,
@@ -422,6 +427,88 @@ export default function createAuthRouter(pool) {
       } finally {
         client.release();
       }
+    })
+  );
+
+  router.post(
+    '/bookings/:reference/checkin',
+    wrap(async (req, res) => {
+      const user = await getUser(pool, req);
+      if (!user) throw fail(401, 'Log in om online in te checken.');
+
+      const reference = String(req.params.reference);
+
+      if (!/^POT-[0-9a-f-]{36}$/i.test(reference)) {
+        throw fail(400, 'Ongeldig boekingsnummer.');
+      }
+
+      const plate = String(req.body?.license_plate ?? '')
+        .toUpperCase()
+        .replace(/\s+/g, '');
+      const time = String(req.body?.arrival_time ?? '');
+
+      if (!/^[A-Z0-9-]{2,10}$/.test(plate)) {
+        throw fail(400, 'Vul een geldig kenteken in (2 tot 10 letters, cijfers of streepjes).');
+      }
+
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+        throw fail(400, 'Kies een geldige verwachte aankomsttijd.');
+      }
+
+      const found = await pool.query(
+        `
+        SELECT
+          b.id,
+          b.status,
+          b.total_amount,
+          (b.arrival_date - CURRENT_DATE) AS days_left,
+          COALESCE((
+            SELECT SUM(CASE WHEN p.payment_kind = 'refund' THEN -p.amount ELSE p.amount END)
+            FROM payments p
+            WHERE p.booking_id = b.id AND p.status = 'paid'
+          ), 0) AS paid
+        FROM bookings b
+        WHERE b.booking_reference = $1 AND b.customer_id = $2
+        `,
+        [reference, user.id]
+      );
+
+      const booking = found.rows[0];
+
+      if (!booking) throw fail(404, 'Boeking niet gevonden.');
+
+      if (booking.status !== 'confirmed') {
+        throw fail(409, 'Alleen bevestigde boekingen kunnen online inchecken.');
+      }
+
+      if (booking.days_left < 0) {
+        throw fail(409, 'De aankomstdatum is al voorbij.');
+      }
+
+      if (booking.days_left > CHECKIN_OPEN_DAYS) {
+        throw fail(409, `Online inchecken kan vanaf ${CHECKIN_OPEN_DAYS} dagen voor aankomst.`);
+      }
+
+      if (Math.round(Number(booking.paid) * 100) < Math.round(Number(booking.total_amount) * 100)) {
+        throw fail(409, 'Betaal eerst het resterende bedrag om online in te checken.');
+      }
+
+      const updated = await pool.query(
+        `
+        UPDATE bookings
+        SET license_plate = $1,
+            expected_arrival_time = $2::time,
+            online_checkin_at = now()
+        WHERE id = $3
+        RETURNING
+          license_plate,
+          TO_CHAR(expected_arrival_time, 'HH24:MI') AS expected_arrival_time,
+          online_checkin_at
+        `,
+        [plate, time, booking.id]
+      );
+
+      res.json(updated.rows[0]);
     })
   );
 

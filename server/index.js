@@ -6,6 +6,7 @@ import createBookingsRouter from './bookings.js';
 import {parkImagesDirectory,} from './server-management.js';
 import createAdminRouter from './admin.js';
 import createAuthRouter from './auth.js';
+import createPaymentsRouter from './payments.js';
 // Load server/.env, regardless of where Node was started.
 dotenv.config({
   path: fileURLToPath(new URL('./.env', import.meta.url)),
@@ -129,6 +130,7 @@ app.get('/api/parks', async (req, res) => {
 
 app.use('/api/admin', createAdminRouter(pool));
 app.use('/api/auth', createAuthRouter(pool));
+app.use('/api/bookings', createPaymentsRouter(pool));
 app.use('/api/bookings', createBookingsRouter(pool));
 
 // ---------------------------------------------------------

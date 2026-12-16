@@ -711,7 +711,7 @@ export default function AdminDashboard() {
         </>
       )}
 
-      {ready && tab === 'bookings' && (
+            {ready && tab === 'bookings' && (
         <>
           <div className="admin-table-wrap">
             <table className="admin-table">
@@ -724,45 +724,50 @@ export default function AdminDashboard() {
                   <th>Vertrek</th>
                   <th>Status</th>
                   <th>Totaal</th>
+                  <th>Betaald</th>
+                  <th>Zorgteam</th>
+                  <th>Kenteken</th>
                 </tr>
               </thead>
 
               <tbody>
                 {data.items.map((booking) => (
                   <tr key={booking.id}>
-                    <td>
-                      {booking.booking_reference}
-                    </td>
+                    <td>{booking.booking_reference}</td>
 
                     <td>
-                      {booking.contact_first_name}{' '}
-                      {booking.contact_last_name}
-
+                      {booking.contact_first_name} {booking.contact_last_name}
                       <br />
-
-                      <small>
-                        {booking.contact_email}
-                      </small>
+                      <small>{booking.contact_email}</small>
                     </td>
 
                     <td>
-                      {booking.park_name} /{' '}
-                      {booking.unit_number}
+                      {booking.park_name} / {booking.unit_number}
                     </td>
 
-                    <td>
-                      {booking.arrival_date}
-                    </td>
-
-                    <td>
-                      {booking.departure_date}
-                    </td>
-
+                    <td>{booking.arrival_date}</td>
+                    <td>{booking.departure_date}</td>
                     <td>{booking.status}</td>
+                    <td>{money(booking.total_amount)}</td>
+                    <td>{money(booking.paid_amount)}</td>
 
                     <td>
-                      {money(
-                        booking.total_amount
+                      {booking.needs_care_team ? 'Ja' : '—'}
+                      {booking.accessibility_notes && (
+                        <>
+                          <br />
+                          <small>{booking.accessibility_notes}</small>
+                        </>
+                      )}
+                    </td>
+
+                    <td>
+                      {booking.license_plate || '—'}
+                      {booking.online_checkin_at && (
+                        <>
+                          <br />
+                          <small>Online ingecheckt</small>
+                        </>
                       )}
                     </td>
                   </tr>
@@ -771,19 +776,13 @@ export default function AdminDashboard() {
             </table>
           </div>
 
-          {data.items.length === 0 && (
-            <p>Geen boekingen gevonden.</p>
-          )}
+          {data.items.length === 0 && <p>Geen boekingen gevonden.</p>}
 
           <div className="admin-pagination">
             <button
               type="button"
               disabled={page === 1}
-              onClick={() =>
-                setPage(
-                  (previous) => previous - 1
-                )
-              }
+              onClick={() => setPage((previous) => previous - 1)}
             >
               Vorige
             </button>
@@ -793,19 +792,13 @@ export default function AdminDashboard() {
             <button
               type="button"
               disabled={!data.hasMore}
-              onClick={() =>
-                setPage(
-                  (previous) => previous + 1
-                )
-              }
+              onClick={() => setPage((previous) => previous + 1)}
             >
               Volgende
             </button>
           </div>
 
-          <p className="muted">
-            Boekingen zijn hier alleen-lezen.
-          </p>
+          <p className="muted">Boekingen zijn hier alleen-lezen.</p>
         </>
       )}
 

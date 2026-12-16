@@ -13,11 +13,82 @@ const STATUS = {
 };
 
 const FREE_CANCEL_DAYS = 14;
+const CHECKIN_OPEN_DAYS = 7;
 
 function daysUntil(dateText) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   return Math.round((new Date(`${dateText}T00:00:00`) - today) / 86400000);
+}
+
+function CheckIn({ booking, owed, busy, onSubmit }) {
+  const [plate, setPlate] = useState(booking.license_plate || '');
+  const [time, setTime] = useState(booking.expected_arrival_time || '15:00');
+
+  if (booking.status !== 'confirmed') return null;
+
+  const done = Boolean(booking.online_checkin_at);
+  const daysLeft = Number(booking.days_left);
+
+  if (daysLeft < 0) return null;
+
+  if (daysLeft > CHECKIN_OPEN_DAYS) {
+    return (
+      <p className="muted">
+        Online inchecken en je kenteken doorgeven kan vanaf {CHECKIN_OPEN_DAYS} dagen voor aankomst.
+      </p>
+    );
+  }
+
+  if (owed > 0) {
+    return (
+      <p className="notice">
+        Betaal eerst het restbedrag van {money(owed)} om online in te checken.
+      </p>
+    );
+  }
+
+  return (
+    <form
+      className="steps"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit(plate, time);
+      }}
+    >
+      <h4 style={{ margin: '0 0 8px' }}>{done ? 'Online ingecheckt' : 'Online inchecken'}</h4>
+
+      {done && (
+        <p style={{ margin: '0 0 10px' }}>
+          Kenteken {booking.license_plate} · verwachte aankomst {booking.expected_arrival_time}. Je kunt
+          dit tot de aankomstdag nog wijzigen.
+        </p>
+      )}
+
+      <div className="grid two">
+        <label>
+          Kenteken
+          <input
+            required
+            maxLength={12}
+            autoComplete="off"
+            placeholder="AB-123-C"
+            value={plate}
+            onChange={(e) => setPlate(e.target.value.toUpperCase())}
+          />
+        </label>
+
+        <label>
+          Verwachte aankomsttijd
+          <input required type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+        </label>
+      </div>
+
+      <button className="button" disabled={busy}>
+        {done ? 'Gegevens bijwerken' : 'Online inchecken'}
+      </button>
+    </form>
+  );
 }
 
 export default function Account() {
@@ -30,6 +101,7 @@ export default function Account() {
     updateProfile,
     changePassword,
     cancelBooking,
+    checkIn,
     myBookings,
   } = useAuth();
 
@@ -112,6 +184,14 @@ export default function Account() {
     });
   }
 
+  async function submitCheckIn(booking, plate, time) {
+    await run(async () => {
+      await checkIn(booking.booking_reference, plate, time);
+      setBookings(await myBookings());
+      return 'Online inchecken gelukt. Je kenteken is doorgegeven aan het park.';
+    });
+  }
+
   if (!ready) return <p role="status">Laden…</p>;
 
   if (user) {
@@ -181,6 +261,13 @@ export default function Account() {
                     Annuleren
                   </button>
                 )}
+
+                <CheckIn
+                  booking={b}
+                  owed={owed}
+                  busy={busy}
+                  onSubmit={(plate, time) => submitCheckIn(b, plate, time)}
+                />
               </article>
             );
           })}
